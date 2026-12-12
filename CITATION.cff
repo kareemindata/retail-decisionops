@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Retail DecisionOps: Uncertainty-Aware, Learning-Augmented Inventory Optimization"
+version: 0.1.0
+date-released: 2026-12-12
+authors:
+  - family-names: Waly
+    given-names: Kareem
+license: MIT
+keywords:
+  - inventory optimization
+  - stochastic programming
+  - decision-focused learning
+  - probabilistic forecasting

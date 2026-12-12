@@ -1,0 +1,13 @@
+# Disrupted scenario: demand volatility + unreliable suppliers. Inherits base.yaml.
+extends: base.yaml
+name: disrupted
+
+suppliers:
+  lead_time_cv: 0.35
+  delay_prob: 0.15
+  delay_days: [5, 15]
+
+shocks:
+  demand_copula_rho: 0.5
+  supplier_disruption_prob: 0.05
+  disruption_extra_days: 14

@@ -1,0 +1,9 @@
+# Constrained scenario: tight budget and storage. Inherits base.yaml.
+extends: base.yaml
+name: constrained
+
+budget:
+  fraction: 0.6
+
+storage:
+  capacity_fraction: 0.6

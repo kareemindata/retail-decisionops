@@ -1,0 +1,20 @@
+# Direct, leak-free forecasts of CUMULATIVE demand over each horizon on a grid.
+# Horizon is a feature (one pooled model per quantile); the scenario engine
+# interpolates between grid horizons to get demand over a random protection
+# period L + R. Features use data up to and including the origin date only.
+horizons: [7, 14, 21, 28]
+retrain_every_periods: 4      # refit every 4 review periods in the rolling backtest
+train_origin_stride: 2        # training origins every 2 days
+lags: [7, 14, 28]
+rolling_windows: [7, 28, 56]
+quantiles: [0.1, 0.25, 0.5, 0.75, 0.9, 0.95]
+params:
+  n_estimators: 300
+  learning_rate: 0.05
+  num_leaves: 31
+  min_child_samples: 20
+  subsample: 0.8
+  subsample_freq: 1
+  colsample_bytree: 0.8
+  verbose: -1
+seed: 7

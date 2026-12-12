@@ -1,0 +1,9 @@
+# Scenario-based multi-item replenishment (sample average approximation).
+n_scenarios: 100
+integer_quantities: true
+cvar:
+  alpha: 0.9                  # CVaR over the worst 10% of scenarios
+  lambda_risk_averse: 0.5     # weight of CVaR in policy P5 (P4 uses 0 = risk-neutral)
+solver:
+  time_limit_s: 30
+  mip_rel_gap: 0.01           # 1% optimality gap; reported per decision in diagnostics

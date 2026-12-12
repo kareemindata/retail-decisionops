@@ -1,0 +1,15 @@
+# M5 ingestion. Raw files are downloaded by the user (Kaggle terms) into raw_dir.
+raw_dir: data/raw/m5
+processed_dir: data/processed/m5
+files:
+  sales: sales_train_evaluation.csv   # 1,941 days; use sales_train_validation.csv for 1,913
+  calendar: calendar.csv
+  prices: sell_prices.csv
+# Subset for tractable experiments. null = no filter.
+subset:
+  store_ids: [CA_1]
+  dept_ids: null
+  max_items: 200                 # take the top-N items by total volume (deterministic)
+  start_date: "2014-01-01"
+# Drop leading zeros before an item's first sale (product not yet listed)
+trim_leading_zeros: true

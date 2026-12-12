@@ -1,0 +1,30 @@
+# Data: never commit raw or processed datasets (M5 terms of use; size)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+*.parquet
+*.feather
+
+# Results are regenerated from configs + seeds
+docs/results/*
+!docs/results/.gitkeep
+mlruns/
+outputs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# Secrets
+.env
+kaggle.json
+
+# Notebooks
+.ipynb_checkpoints/

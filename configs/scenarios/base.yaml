@@ -1,0 +1,68 @@
+# Nominal operating scenario.
+#
+# EVERY value in this file is a SYNTHETIC ASSUMPTION. None of it is observed in
+# M5. M5 provides demand (sales), calendar and selling prices only. Results that
+# depend on these values must be reported together with the scenario name and
+# seed, and stress-tested via constrained.yaml / disrupted.yaml.
+
+name: nominal
+seed: 20261212
+
+review:
+  period_days: 7               # periodic review: one ordering decision per week
+
+costs:
+  # Unit purchase cost as a fraction of the observed selling price
+  # (gross margin 25-45%), drawn once per item.
+  unit_cost_price_ratio: [0.55, 0.75]
+  # Holding cost per unit per day = annual rate * unit_cost / 365
+  holding_rate_annual: 0.25
+  # Shortage penalty per lost unit = lost margin * multiplier (goodwill loss)
+  shortage_margin_multiplier: 1.5
+  # Fixed cost per order line (one per item ordered in a period)
+  fixed_order_cost: 2.0
+
+storage:
+  # Per-unit volume (liters), lognormal by category, drawn once per item
+  volume_lognormal_mu:
+    FOODS: -0.5
+    HOUSEHOLD: 0.5
+    HOBBIES: 0.2
+    default: 0.0
+  volume_lognormal_sigma: 0.4
+  # Capacity applies to inventory position volume. Reference = 1.5 x volume of
+  # mean demand over (planned lead time + review period), so 1.0 is mildly slack.
+  capacity_fraction: 1.0
+  reference_multiplier: 1.5
+
+budget:
+  # Budget per review period = fraction * reference. Reference = 1.25 x the
+  # purchase spend needed to replace mean demand over one review period.
+  fraction: 1.0
+  reference_multiplier: 1.25
+
+suppliers:
+  n_suppliers: 5
+  assignment: by_dept           # items in the same department share a supplier
+  planned_lead_time_days: [2, 7]   # drawn uniformly (integer) per supplier
+  lead_time_cv: 0.15            # relative std. dev. of realized lead time
+  delay_prob: 0.03              # probability an order is hit by an extra delay
+  delay_days: [3, 10]
+
+order:
+  moq: 0                        # minimum order quantity (units)
+  case_pack: 1                  # order quantities are multiples of this
+
+shocks:
+  # Dependence between items' demand in the OPTIMIZER's scenarios (Gaussian
+  # copula, one common factor). Captures holidays / macro effects that move
+  # many SKUs together, instead of sampling every SKU independently.
+  demand_copula_rho: 0.2
+  # Probability that a whole supplier is disrupted for a period (all its
+  # items' lead times are extended by `disruption_extra_days`).
+  supplier_disruption_prob: 0.0
+  disruption_extra_days: 14
+
+inventory:
+  lost_sales: true              # unmet demand is lost (true) or backordered (false)
+  initial_on_hand_days: 7       # initial stock = mean daily demand x this
