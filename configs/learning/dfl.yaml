@@ -1,0 +1,13 @@
+# P6 decision-focused recalibration (src/retail_decisionops/learning/dfl.py).
+# Trained on a validation window of review periods immediately BEFORE the test window.
+# Keep validation_periods a multiple of forecasting retrain_every_periods (4): the test
+# forecasts are then identical to a run without a validation window.
+validation_periods: 24
+# L2 strength chosen on the last `holdout_frac` of the validation window (time split);
+# The chosen model is kept only if its holdout gain over the identity (plain P4) is
+# positive at `confidence` (one-sided, bootstrap over SKUs); otherwise P6 falls back to P4.
+l2_grid: [0.001, 0.01, 0.1, 1.0]
+holdout_frac: 0.3333
+confidence: 0.9
+maxiter: 300
+seed_offset: 7919        # lead-time draws on the validation window differ from the test draws

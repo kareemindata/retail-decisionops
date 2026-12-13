@@ -1,0 +1,16 @@
+# Budget sweep (H5): value of JOINT optimization, and of decision-focused
+# learning, as the shared budget tightens. Forecasts are computed once and
+# reused at every level; capacity is held fixed so the budget is the only
+# constraint that changes. P6/P6p are retrained at every level on the
+# validation window (configs/learning/dfl.yaml), because the decision loss
+# depends on the budget.
+base_scenario: configs/scenarios/base.yaml
+budget_fractions: [0.4, 0.5, 0.6, 0.7, 0.8, 1.0, 1.25, 1.5, 2.0]   # >= 1.5 is the slack control
+capacity_fraction: 1.0
+policies: [P2, P3, P4s, P4, P6p, P6]
+comparisons:
+  - [P4_saa_milp, P4s_separable_quantile]            # joint vs separable, same scenarios
+  - [P4_saa_milp, P3_point_newsvendor]               # stochastic joint vs point forecast
+  - [P6_dfl_recalibrated, P4_saa_milp]               # decision-focused recalibration vs none
+  - [P6_dfl_recalibrated, P6p_pinball_recalibrated]  # decision loss vs pinball loss, same model class
+  - [P6p_pinball_recalibrated, P4_saa_milp]          # plain recalibration vs none

@@ -9,6 +9,10 @@ data/processed/*
 # Results are regenerated from configs + seeds
 docs/results/*
 !docs/results/.gitkeep
+!docs/results/m5_run.md
+!docs/results/m5_run.json
+!docs/results/m5_budget_sweep.md
+!docs/results/m5_budget_sweep.json
 mlruns/
 outputs/
 
@@ -28,3 +32,4 @@ kaggle.json
 
 # Notebooks
 .ipynb_checkpoints/
+logs/

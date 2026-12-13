@@ -142,9 +142,15 @@ class SeparableQuantilePolicy(SAAPolicy):
         self.name = "P4s_separable_quantile"
 
     def decide(self, ctx: Context) -> np.ndarray:
+        ops = ctx.ops
         sc = self.scenarios(ctx)
-        S = saa_order_up_to(sc["demand"], _tau(ctx.ops))
-        return repair(S - ctx.inventory_position, ctx)
+        S = saa_order_up_to(sc["demand"], _tau(ops))
+        q = S - ctx.inventory_position
+        # how hard the budget binds: spend of the unconstrained plan relative to the budget
+        spend = float(ops.unit_cost @ np.maximum(np.ceil(q), 0))
+        self.last_diag = {"day": ctx.day, "budget_pressure": spend / ops.budget_per_period
+                          if ops.budget_per_period > 0 else np.inf}
+        return repair(q, ctx)
 
 
 class HindsightPolicy:

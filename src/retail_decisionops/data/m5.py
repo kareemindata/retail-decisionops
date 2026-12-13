@@ -43,6 +43,9 @@ def load_m5(cfg: dict) -> pd.DataFrame:
     sub = cfg.get("subset") or {}
 
     sales = pd.read_csv(raw / files["sales"])
+    if "id" not in sales.columns:  # some redistributed copies drop the official id column
+        ids = sales["item_id"] + "_" + sales["store_id"] + "_evaluation"
+        sales = pd.concat([ids.rename("id"), sales], axis=1)
     if sub.get("store_ids"):
         sales = sales[sales["store_id"].isin(sub["store_ids"])]
     if sub.get("dept_ids"):
@@ -59,6 +62,11 @@ def load_m5(cfg: dict) -> pd.DataFrame:
     long = sales.melt(id_vars=ID_COLS, value_vars=day_cols, var_name="d", value_name="units_sold")
 
     cal = pd.read_csv(raw / files["calendar"], parse_dates=["date"])
+    if "d" not in cal.columns:  # some redistributed copies drop it; d_1 is the calendar's first day
+        offset = (cal["date"] - cal["date"].min()).dt.days
+        if not offset.sort_values().reset_index(drop=True).equals(pd.Series(range(len(cal)))):
+            raise ValueError("calendar.csv has gaps or duplicate dates; cannot derive the day index")
+        cal["d"] = "d_" + (offset + 1).astype(str)
     cal_cols = ["d", "date", "wm_yr_wk", "event_type_1", "event_type_2", "snap_CA", "snap_TX", "snap_WI"]
     long = long.merge(cal[cal_cols], on="d", how="left")
     if long["date"].isna().any():

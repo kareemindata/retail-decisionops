@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -49,3 +51,20 @@ def test_gap_detection(synthetic_panel):
     df, _ = synthetic_panel
     with pytest.raises(SchemaError):
         check_panel_complete(df.drop(index=df.index[5]))
+
+
+def test_load_m5_without_id_and_day_columns(synthetic_panel, tmp_path):
+    """Some redistributed copies of M5 drop `id` (sales) and `d` (calendar); the panel must not change."""
+    import shutil
+
+    df, cfg = synthetic_panel
+    raw = Path(cfg["raw_dir"])
+    stripped = tmp_path / "raw"
+    stripped.mkdir()
+    sales = pd.read_csv(raw / cfg["files"]["sales"]).drop(columns=["id"])
+    sales.to_csv(stripped / cfg["files"]["sales"], index=False)
+    cal = pd.read_csv(raw / cfg["files"]["calendar"]).drop(columns=["d"])
+    cal.to_csv(stripped / cfg["files"]["calendar"], index=False)
+    shutil.copy(raw / cfg["files"]["prices"], stripped / cfg["files"]["prices"])
+    out = load_m5({**cfg, "raw_dir": str(stripped)})
+    pd.testing.assert_frame_equal(out.reset_index(drop=True), df.reset_index(drop=True))

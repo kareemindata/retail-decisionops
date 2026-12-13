@@ -28,6 +28,7 @@ tracking = ["mlflow>=2.12"]
 [project.scripts]
 rdo-prepare = "retail_decisionops.cli:prepare_main"
 rdo-demo = "retail_decisionops.cli:demo_main"
+rdo-sweep = "retail_decisionops.cli:sweep_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
