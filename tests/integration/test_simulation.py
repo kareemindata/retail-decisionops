@@ -70,3 +70,17 @@ def test_forecast_rows_have_no_future_training(setup):
     _, p, store, fc, start, _ = setup
     assert set(store.point) == set(fc["origin"].unique())
     assert all(o >= start - 1 for o in store.point)
+
+
+def test_trace_is_consistent_and_does_not_change_totals(setup):
+    """The optional daily trace matches the totals and leaves the run unchanged."""
+    df, p, store, fc, start, days = setup
+    ops, _, _ = build_operations(df, load_config("configs/scenarios/base.yaml"), p.dates[start - 1], p.sku_ids)
+    lt = lead_time_table(ops, days, seed=1)
+    plain = simulate(pol.BaseStockSSPolicy(), ops, p.Y, start, days, lt)
+    traced = simulate(pol.BaseStockSSPolicy(), ops, p.Y, start, days, lt, trace=True)
+    assert plain.totals == traced.totals
+    tr = traced.diagnostics["trace"]
+    assert tr["on_hand"].shape == (ops.n, days)
+    assert np.isclose(tr["lost"].sum(), traced.totals["stockout_units"])
+    assert np.allclose(tr["on_hand"][:, -1], traced.per_sku["final_on_hand"])

@@ -13,6 +13,8 @@ docs/results/*
 !docs/results/m5_run.json
 !docs/results/m5_budget_sweep.md
 !docs/results/m5_budget_sweep.json
+!docs/results/m5_demand_classes.csv
+!docs/results/m5_inventory_trace.csv
 mlruns/
 outputs/
 

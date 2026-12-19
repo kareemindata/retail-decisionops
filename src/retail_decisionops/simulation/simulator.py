@@ -77,8 +77,12 @@ def _no_disruption(ops: Operations) -> Operations:
 
 
 def simulate(policy, ops: Operations, Y: np.ndarray, start: int, n_days: int,
-             lt_table: np.ndarray, demand_override: np.ndarray | None = None) -> SimResult:
-    """Simulate `policy` over panel days [start, start + n_days)."""
+             lt_table: np.ndarray, demand_override: np.ndarray | None = None, trace: bool = False) -> SimResult:
+    """Simulate `policy` over panel days [start, start + n_days).
+
+    trace=True also records, per SKU and day, end-of-day on-hand, lost sales and units ordered
+    (diagnostics["trace"], arrays of shape (n_sku, n_days)). Off by default; totals are unchanged.
+    """
     if not ops.lost_sales:
         raise NotImplementedError("v0.1 simulates lost sales only; set inventory.lost_sales: true")
     n = ops.n
@@ -101,6 +105,7 @@ def simulate(policy, ops: Operations, Y: np.ndarray, start: int, n_days: int,
     violations = {"budget": 0, "capacity": 0, "negative_or_fractional": 0}
     diag: list = []
     hist = Y if demand_override is None else _overlay(Y, demand, start)
+    tr = {k: np.zeros((n, n_days)) for k in ("on_hand", "lost", "ordered")} if trace else None
 
     for d in range(n_days):
         k = d // R
@@ -135,6 +140,8 @@ def simulate(policy, ops: Operations, Y: np.ndarray, start: int, n_days: int,
             tot["spend"] += ops.unit_cost * q
             per["fixed"][k] += float(ops.fixed_cost @ placed)
             per["spend"][k] += spend
+            if tr is not None:
+                tr["ordered"][:, d] = q
             if hasattr(policy, "last_diag"):
                 diag.append(policy.last_diag)
         dem = demand[:, d]
@@ -152,6 +159,9 @@ def simulate(policy, ops: Operations, Y: np.ndarray, start: int, n_days: int,
         per["shortage"][k] += float(ops.shortage_penalty @ lost)
         per["demand"][k] += float(dem.sum())
         per["lost"][k] += float(lost.sum())
+        if tr is not None:
+            tr["on_hand"][:, d] = on_hand
+            tr["lost"][:, d] = lost
     tot["periods_with_short"] += short_in_period
 
     cons1 = np.allclose(init + tot["received"] - tot["sales"], on_hand, atol=1e-6)
@@ -174,9 +184,12 @@ def simulate(policy, ops: Operations, Y: np.ndarray, start: int, n_days: int,
         "purchase_spend": float(tot["spend"].sum()),
         "ending_inventory_value": float(ops.unit_cost @ (on_hand + on_order)),
     }
+    diagnostics = {"decisions": diag}
+    if tr is not None:
+        diagnostics["trace"] = tr
     return SimResult(policy=getattr(policy, "name", type(policy).__name__), per_sku=per_sku,
                      per_period=per_period, totals=totals, conservation_ok=bool(cons1 and cons2),
-                     violations=violations, diagnostics={"decisions": diag})
+                     violations=violations, diagnostics=diagnostics)
 
 
 def _overlay(Y: np.ndarray, demand: np.ndarray, start: int) -> np.ndarray:

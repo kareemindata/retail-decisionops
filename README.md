@@ -62,9 +62,37 @@ Walmart store CA_1, the 200 highest-volume items, 26 weekly review periods held 
 
 P4 cuts total cost by **49%** against base stock with safety stock at the reference budget, by **32%** with budget and storage at 60%, and by **49%** under supplier disruptions. All differences have 95% block-bootstrap intervals that exclude zero.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig5_cost_breakdown_dark.png">
+  <img alt="Total cost split into lost sales, holding and ordering for P2, P3, P4s and P4. At the reference budget P4 totals 14.5k against 28.2k for P2, with less lost sales and less ordering cost. With budget and storage at 60%, lost sales dominate every policy and P4 totals 47.9k against 70.8k to 80.6k for the others." src="docs/figures/fig5_cost_breakdown_light.png">
+</picture>
+
+Where the saving comes from: P4 loses fewer sales *and* places fewer orders. When budget and storage drop to 60%, lost sales dominate every policy, and P4 is the only one that keeps them well below the others.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig6_inventory_one_item_dark.png">
+  <img alt="Day-by-day on-hand stock of item FOODS_3_362 under P2 and P4. P2 runs out three times in late March and April and loses 201 units, 17% of demand, over 10 orders. P4 never runs out and places 7 orders." src="docs/figures/fig6_inventory_one_item_light.png">
+</picture>
+
+One item, day by day. Base stock (P2) runs dry three times in spring and loses 17% of the item's demand. P4 orders earlier and larger, never stocks out, and places fewer orders.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig7_store_stock_and_lost_sales_dark.png">
+  <img alt="Store-level view across 200 items. Left: stock value on hand, about 15k for P2, 21k for P4s and 24k for P4. Right: cumulative lost sales reach 16.1k units for P2, 7.7k for P4 and 6.7k for P4s." src="docs/figures/fig7_store_stock_and_lost_sales_light.png">
+</picture>
+
+Across all 200 items, P4 carries more stock than P2 and loses half as many sales. P4s loses slightly fewer units than P4 but costs 32% more (19.1k vs 14.5k): it pays for that service with extra orders and stock on items where a stockout is cheap.
+
 ### 2. Coupling pays only when the budget binds hard
 
 With a slack budget, P4 already beats per-SKU ordering by 190 per week. That gain comes from fixed-cost-aware lot sizing: 0.60 vs 0.89 order lines per SKU-week. The *extra* gain from allocating the budget jointly is zero up to budget pressure ≈ 1.5. It then grows to 57, 143, 416 and 690 per week at pressure 1.8, 2.7, 3.6 and 4.9 (figure at the top). Under the tightest budgets P4 has a *lower* fill rate than P4s but a lower cost, because it spends scarce money on the items where a stockout costs most.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig8_fill_rate_vs_cost_dark.png">
+  <img alt="Fill rate against total cost for P4 and P4s at each budget level, log cost scale. P4 sits below P4s at every budget level; at 40% budget P4 serves 57% of demand for 112k against 59% for 135k with P4s. From 80% of reference upward the points overlap because the budget no longer binds." src="docs/figures/fig8_fill_rate_vs_cost_light.png">
+</picture>
+
+Each point is a budget level. P4's curve lies below P4s everywhere: at the same budget it costs less, even where it serves a little less demand. From 80% of reference upward the budget no longer binds and the points stack on top of each other.
 
 ### 3. Better forecasts do not mean better decisions
 
@@ -82,15 +110,34 @@ LightGBM lowers MASE by 6–12% against seasonal naive and pinball loss by about
 
 The quantile forecasts are what the scenario engine consumes. The 80% intervals cover 77% of test weeks across all 200 items, so they are slightly narrow. The item above is representative: its coverage is 77% too.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig9_demand_map_dark.png">
+  <img alt="The 200 items on the Syntetos-Boylan map of average days between sales against variability of sale sizes. 106 items are smooth, 30 erratic, 23 intermittent and 41 lumpy." src="docs/figures/fig9_demand_map_light.png">
+</picture>
+
+Half the items are not smooth: 94 of 200 are erratic, intermittent or lumpy, the cases where point forecasts and normal safety stock are weakest.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig10_error_by_demand_type_dark.png">
+  <img alt="Forecast error (MASE, averaged over 7- to 28-day horizons) by demand class for seasonal naive, SBA and LightGBM median. LightGBM is lowest in every class, between 0.76 and 0.84. SBA is worst on intermittent and lumpy items, at 1.68 and 1.21." src="docs/figures/fig10_error_by_demand_type_light.png">
+</picture>
+
+LightGBM has the lowest error in every demand class. The classic intermittent-demand method (SBA) does worst exactly on the intermittent and lumpy items, most likely because SBA forecasts a flat rate and misses the weekly pattern that seasonal naive and LightGBM capture.
+
 ### 4. Decision-focused recalibration (P6): a documented negative result
 
 P6 learns a feature-conditioned correction of the forecast distribution, trained through a budget-coupled newsvendor layer with implicit gradients ([details](docs/experiment_protocol.md)). A holdout gate keeps the correction only if it beats plain P4 at 90% confidence. The gate rejected it at 8 of 9 budget levels, so P6 equals P4 there. At the one level where it was accepted (125%), it raised cost by 27 per week, CI [15, 48]: one false acceptance in nine is what a 90% gate allows. The pinball-trained control (P6p) was slightly worse than P4 at most levels. The likely cause is that the surrogate omits fixed order costs, which drive much of P4's advantage. **Next:** differentiate through the MILP itself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig11_p6_vs_p4_dark.png">
+  <img alt="Weekly cost of P6 and P6p minus P4 at nine budget levels with 95% intervals. P6 is exactly P4 (hollow, zero) at eight levels where the gate rejected it and 27 per week more expensive at 125%. P6p is 6 to 15 per week more expensive at every level." src="docs/figures/fig11_p6_vs_p4_light.png">
+</picture>
 
 ## Quick start
 
 ```bash
 pip install -e ".[dev]"
-pytest              # 39 gates: leakage, conservation, MILP exactness, gradients, constraints
+pytest              # 40 gates: leakage, conservation, MILP exactness, gradients, constraints
 rdo-demo            # full pipeline on synthetic M5-format data, no download needed
 rdo-sweep           # budget sweep on the same synthetic data
 ```
@@ -104,7 +151,8 @@ Synthetic outputs are labeled **smoke test, not research results**.
 2. `rdo-prepare` builds `data/processed/m5/daily_demand.csv.gz` and a `manifest.json` with checksums.
 3. `rdo-demo --m5` runs all policies in the `base`, `constrained` and `disrupted` scenarios.
 4. `rdo-sweep --m5 --jobs 9` runs the budget sweep (`configs/experiments/budget_sweep.yaml`). Forecasts are cached and shared by every budget level, and levels run in parallel.
-5. `python scripts/make_figures.py --fan` redraws the figures in this README.
+5. `python scripts/export_figure_data.py` re-simulates the base scenario with daily traces and writes the inventory-trace and demand-class CSVs in `docs/results/` (it checks the totals against `m5_run.json`).
+6. `python scripts/make_figures.py --fan` redraws the figures in this README. Without `--fan` it needs only the committed JSON and CSV files.
 
 Raw data is never committed. Code is MIT-licensed; datasets keep their own terms.
 
@@ -144,7 +192,7 @@ Hypotheses, falsification criteria and positioning: [research questions](docs/re
 ```
 configs/      data, forecasting, optimizer, scenario, learning and experiment YAMLs
 docs/         research spec, formulation, protocol, assumptions, literature, results/, figures/
-scripts/      make_figures.py
+scripts/      export_figure_data.py, make_figures.py
 src/retail_decisionops/
   data/ features/ forecasting/ uncertainty/ optimization/ simulation/ evaluation/ learning/ cli.py
 tests/        unit + integration gates

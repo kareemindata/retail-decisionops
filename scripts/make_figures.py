@@ -1,7 +1,9 @@
 """Render the README figures (light and dark variants) from committed results.
 
-    python scripts/make_figures.py            # figures 1-3 from docs/results/*.json
+    python scripts/make_figures.py            # every figure except 4, from committed docs/results/ files
     python scripts/make_figures.py --fan      # also figure 4 (needs local M5 data + forecast cache)
+
+Figures 6, 7 and 9 read CSVs written by scripts/export_figure_data.py.
 
 Outputs PNGs to docs/figures/. Colors: validated categorical slots (blue, orange,
 aqua) plus a neutral gray for de-emphasized series; every series is direct-labeled.
@@ -234,6 +236,242 @@ def fig_fan(t: dict, mode: str, sku: str = "FOODS_3_362|CA_1") -> Path:
     return _save(fig, "fig4_forecast_fan", mode)
 
 
+# --------------------------------------------------------------------------- figure 5
+
+def fig_cost_breakdown(run: dict, t: dict, mode: str) -> Path:
+    d = pd.DataFrame(run["decisions"])
+    order = list(POLICY_LABELS)
+    parts = [("shortage_cost", "Lost sales", t["orange"]), ("holding_cost", "Holding", t["aqua"]),
+             ("fixed_cost", "Ordering (fixed)", t["blue"])]
+    fig, axes = plt.subplots(1, 2, figsize=(WIDTH, 3.9), sharey=True)
+    fig.subplots_adjust(left=0.27, right=0.985, top=0.70, bottom=0.12, wspace=0.10)
+    _header(fig, "Where the cost goes: lost sales, holding and ordering",
+            "Total cost over 26 test weeks split into its three parts. Thousands of cost units.", t)
+    y = np.arange(len(order))[::-1]
+    for ax, key in zip(axes, ["base", "constrained"], strict=True):
+        s = d[d.scenario == key].set_index("policy").loc[order]
+        left = np.zeros(len(order))
+        for col, _, color in parts:
+            v = s[col].to_numpy() / 1000
+            ax.barh(y, v, left=left, height=0.62, color=color, edgecolor=t["surface"], linewidth=2, zorder=2)
+            left += v
+        for yi, tot in zip(y, left, strict=True):
+            ax.text(tot + left.max() * 0.02, yi, f"{tot:.1f}k", va="center", fontsize=8.5, color=t["ink2"])
+        ax.set_title(SCENARIOS[key], fontsize=10.5, loc="left", pad=8)
+        ax.set_xlim(0, left.max() * 1.18)
+        ax.grid(axis="y", visible=False)
+        ax.tick_params(axis="x", labelsize=8.5)
+    axes[0].set_yticks(y, [POLICY_LABELS[p] for p in order], fontsize=9.5)
+    for lab in axes[0].get_yticklabels():
+        lab.set_color(t["ink"])
+    x0 = 0.27
+    for _, label, color in parts:
+        fig.patches.append(plt.Rectangle((x0, 0.785), 0.012, 0.03, transform=fig.transFigure, color=color))
+        fig.text(x0 + 0.017, 0.80, label, fontsize=9, color=t["ink"], va="center")
+        x0 += 0.017 + 0.0085 * len(label) + 0.03
+    return _save(fig, "fig5_cost_breakdown", mode)
+
+
+# --------------------------------------------------------------------------- figure 6
+
+def fig_inventory_sku(trace: pd.DataFrame, t: dict, mode: str) -> Path:
+    s = trace[trace.scope == "sku"]
+    p2, p4 = s[s.policy == "P2"], s[s.policy == "P4"]
+    dem = p2.demand.sum()
+    fig, ax = plt.subplots(figsize=(WIDTH, 4.2))
+    fig.subplots_adjust(left=0.07, right=0.80, top=0.74, bottom=0.11)
+    _header(fig, "On-hand inventory of one item, day by day: base stock (P2) vs joint optimization (P4)",
+            "FOODS_3_362, base scenario, 26 held-out weeks. Shaded days: P2 ran out and lost sales.\n"
+            "Mid-Dec to early Mar the item recorded no sales, so stock sat unchanged.", t)
+    out = p2.lost.to_numpy() > 0
+    for d0, isout in zip(p2.date, out, strict=True):
+        if isout:
+            ax.axvspan(d0 - pd.Timedelta(hours=12), d0 + pd.Timedelta(hours=12), color=t["orange"], alpha=0.14, lw=0)
+    ax.step(p2.date, p2.on_hand, where="mid", color=t["orange"], lw=2)
+    ax.step(p4.date, p4.on_hand, where="mid", color=t["blue"], lw=2)
+    ax.set_ylim(bottom=0)
+    ax.set_ylabel("Units on hand (end of day)")
+    ax.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%b %Y"))
+    last = p2.date.iloc[-1] + pd.Timedelta(days=3)
+    labels = [(f"P2 base stock: lost {p2.lost.sum():.0f} units\n({p2.lost.sum() / dem:.0%} of demand), "
+               f"{(p2.ordered > 0).sum()} orders", p2.on_hand.iloc[-1], t["ink"]),
+              (f"P4 joint stochastic: lost {p4.lost.sum():.0f} units,\n{(p4.ordered > 0).sum()} orders",
+               p4.on_hand.iloc[-1], t["ink"])]
+    ys = _spread([v for _, v, _ in labels], gap=(ax.get_ylim()[1]) * 0.16)
+    for (text, _, col), yv in zip(labels, ys, strict=True):
+        ax.text(last, yv, text, fontsize=8.5, color=col, va="center")
+    ax.plot([], [])
+    return _save(fig, "fig6_inventory_one_item", mode)
+
+
+# --------------------------------------------------------------------------- figure 7
+
+def fig_store_trace(trace: pd.DataFrame, t: dict, mode: str) -> Path:
+    s = trace[trace.scope == "store"]
+    series = [("P2", "P2 base stock", t["orange"]), ("P4s", "P4s per-SKU quantile", t["gray"]),
+              ("P4", "P4 joint stochastic", t["blue"])]
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(WIDTH, 4.0))
+    fig.subplots_adjust(left=0.075, right=0.89, top=0.70, bottom=0.12, wspace=0.30)
+    _header(fig, "Across all 200 items: stock carried and sales lost",
+            "Base scenario, 26 held-out weeks. Left: value of stock on hand. Right: cumulative units of "
+            "demand lost to stockouts.", t)
+    ends = []
+    for key, _label, col in series:
+        g = s[s.policy == key]
+        a1.plot(g.date, g.on_hand / 1000, color=col, lw=1.6)
+        cum = g.lost.cumsum() / 1000
+        a2.plot(g.date, cum, color=col, lw=2)
+        ends.append((f"{key}: {cum.iloc[-1]:.1f}k", float(cum.iloc[-1]), g.date.iloc[-1]))
+    for (text, _, d_end), yv in zip(ends, _spread([e[1] for e in ends], gap=1.1), strict=True):
+        a2.text(d_end + pd.Timedelta(days=3), yv, text, fontsize=8.5, color=t["ink"], va="center")
+    x0 = 0.075
+    for _, label, col in series:
+        fig.add_artist(matplotlib.lines.Line2D([x0, x0 + 0.025], [0.835, 0.835], transform=fig.transFigure,
+                                               color=col, lw=2.5))
+        fig.text(x0 + 0.032, 0.835, label, fontsize=9, color=t["ink"], va="center")
+        x0 += 0.032 + 0.0085 * len(label) + 0.04
+    a1.set_title("Stock on hand (thousand cost units)", fontsize=10.5, loc="left", pad=8)
+    a2.set_title("Lost sales, cumulative (thousand units)", fontsize=10.5, loc="left", pad=8)
+    for a in (a1, a2):
+        a.set_ylim(bottom=0)
+        a.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%b"))
+    return _save(fig, "fig7_store_stock_and_lost_sales", mode)
+
+
+# --------------------------------------------------------------------------- figure 8
+
+def fig_fill_vs_cost(sweep: dict, t: dict, mode: str) -> Path:
+    d = pd.DataFrame(sweep["decisions"])
+    fig, ax = plt.subplots(figsize=(WIDTH, 4.4))
+    fig.subplots_adjust(left=0.085, right=0.83, top=0.79, bottom=0.12)
+    _header(fig, "Fill rate and total cost at each budget level",
+            "Each point is one budget level (40% to 200% of reference). Lower is cheaper; further right serves "
+            "more demand. Log cost scale.", t)
+    for key, label, col in [("P4s_separable_quantile", "P4s per-SKU quantile", t["orange"]),
+                            ("P4_saa_milp", "P4 joint stochastic", t["blue"])]:
+        g = d[d.policy == key].sort_values("budget_fraction")
+        ax.plot(g.fill_rate, g.total_cost / 1000, color=col, lw=2, marker="o", ms=6.5, mec=t["surface"], mew=1.5)
+        ax.text(g.fill_rate.iloc[-1] + 0.006, g.total_cost.iloc[-1] / 1000, label, fontsize=8.5,
+                color=t["ink"], va="center")
+        offsets = {0.4: (8, -14, "left"), 0.6: (-8, -14, "right"), 1.0: (-10, -4, "right")}
+        for f, (dx, dy, ha) in offsets.items():
+            r = g[g.budget_fraction == f].iloc[0]
+            if key == "P4_saa_milp":
+                ax.annotate(f"{f:.0%} budget", (r.fill_rate, r.total_cost / 1000), xytext=(dx, dy),
+                            textcoords="offset points", fontsize=8, color=t["ink2"], ha=ha)
+    ax.set_yscale("log")
+    ax.set_yticks([15, 25, 50, 100, 150], ["15k", "25k", "50k", "100k", "150k"])
+    ax.yaxis.set_minor_locator(matplotlib.ticker.NullLocator())
+    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    ax.set_xlabel("Fill rate (share of demand served)")
+    ax.set_ylabel("Total cost, 26 weeks")
+    ax.text(0.665, 182, "At tight budgets P4 serves slightly less demand than P4s but costs far less:\n"
+            "it spends the scarce budget on items whose stockouts cost most.", fontsize=8.5, color=t["ink"],
+            va="top")
+    ax.set_ylim(12, 200)
+    ax.set_xlim(0.55, 1.0)
+    return _save(fig, "fig8_fill_rate_vs_cost", mode)
+
+
+# --------------------------------------------------------------------------- figure 9
+
+def fig_demand_map(classes: pd.DataFrame, t: dict, mode: str) -> Path:
+    fig, ax = plt.subplots(figsize=(WIDTH, 4.4))
+    fig.subplots_adjust(left=0.085, right=0.97, top=0.79, bottom=0.12)
+    _header(fig, "The 200 items on the Syntetos-Boylan demand map",
+            "Training window. ADI: average days between sales. CV²: variability of sale sizes when a sale "
+            "happens. Cutoffs 1.32 and 0.49.", t)
+    ax.axvline(1.32, color=t["axis"], lw=1)
+    ax.axhline(0.49, color=t["axis"], lw=1)
+    ax.scatter(classes.adi, classes.cv2, s=34, color=t["blue"], alpha=0.75, edgecolor=t["surface"], linewidth=1,
+               zorder=3)
+    counts = classes["class"].value_counts()
+    xmax, ymax = classes.adi.max() * 1.05, classes.cv2.max() * 1.1
+    pos = {"smooth": (1.0, 0.02), "erratic": (1.0, ymax - 0.03), "intermittent": (xmax, 0.02),
+           "lumpy": (xmax, ymax - 0.03)}
+    for cls, (x, yv) in pos.items():
+        ha = "left" if x < 1.32 else "right"
+        va = "bottom" if yv < 0.49 else "top"
+        ax.text(x + (0.01 if ha == "left" else -0.01), yv, f"{cls.capitalize()}  ·  {counts.get(cls, 0)} items",
+                fontsize=9.5, color=t["ink"], ha=ha, va=va, fontweight="bold", zorder=4,
+                bbox={"boxstyle": "round,pad=0.3", "facecolor": t["surface"], "edgecolor": "none", "alpha": 0.9})
+    ax.set_xlim(0.98, xmax)
+    ax.set_ylim(0, ymax)
+    ax.set_xlabel("ADI (average days between sales)")
+    ax.set_ylabel("CV² of nonzero daily sales")
+    return _save(fig, "fig9_demand_map", mode)
+
+
+# --------------------------------------------------------------------------- figure 10
+
+def fig_error_by_class(run: dict, t: dict, mode: str) -> Path:
+    f = pd.DataFrame(run["forecast"])
+    f = f[f.model.isin(["seasonal_naive", "sba", "lgbm_q0.5"])].groupby(["class", "model"]).MASE.mean().unstack()
+    classes = ["smooth", "erratic", "intermittent", "lumpy", "all"]
+    names = {"smooth": "Smooth", "erratic": "Erratic", "intermittent": "Intermittent", "lumpy": "Lumpy",
+             "all": "All 200 items"}
+    models = [("seasonal_naive", "Seasonal naive", t["gray"]), ("sba", "SBA (intermittent-demand method)",
+                                                               t["orange"]),
+              ("lgbm_q0.5", "LightGBM median", t["blue"])]
+    fig, ax = plt.subplots(figsize=(WIDTH, 3.9))
+    fig.subplots_adjust(left=0.15, right=0.97, top=0.70, bottom=0.13)
+    _header(fig, "Forecast error by demand type",
+            "MASE averaged over the 7-, 14-, 21- and 28-day horizons on the test weeks (lower is better).", t)
+    y = np.arange(len(classes))[::-1]
+    for yi, c in zip(y, classes, strict=True):
+        vals = f.loc[c, [m for m, _, _ in models]]
+        ax.plot([vals.min(), vals.max()], [yi, yi], color=t["grid"], lw=3, zorder=1)
+    for m, _label, col in models:
+        ax.scatter(f.loc[classes, m], y, s=70, color=col, edgecolor=t["surface"], linewidth=1.5, zorder=3)
+    ax.set_yticks(y, [names[c] for c in classes], fontsize=9.5)
+    for lab in ax.get_yticklabels():
+        lab.set_color(t["ink"])
+    ax.grid(axis="y", visible=False)
+    ax.set_xlabel("MASE")
+    x0 = 0.15
+    for _, label, col in models:
+        fig.patches.append(matplotlib.patches.Circle((x0 + 0.006, 0.80), 0.0065, transform=fig.transFigure,
+                                                     color=col))
+        fig.text(x0 + 0.017, 0.80, label, fontsize=9, color=t["ink"], va="center")
+        x0 += 0.017 + 0.0085 * len(label) + 0.035
+    return _save(fig, "fig10_error_by_demand_type", mode)
+
+
+# --------------------------------------------------------------------------- figure 11
+
+def fig_p6(sweep: dict, t: dict, mode: str) -> Path:
+    c = pd.DataFrame(sweep["comparisons"])
+    info = sweep["meta"]["p6"]
+    pairs = [("P6_dfl_recalibrated", "P6 decision-focused", t["blue"], -0.13),
+             ("P6p_pinball_recalibrated", "P6p accuracy-trained (control)", t["orange"], 0.13)]
+    levels = sorted(c.budget_fraction.unique())
+    fig, ax = plt.subplots(figsize=(WIDTH, 4.6))
+    fig.subplots_adjust(left=0.10, right=0.97, top=0.73, bottom=0.12)
+    _header(fig, "Decision-focused learning (P6) vs plain P4, at each budget level",
+            "Mean weekly cost difference against P4 with 95% block-bootstrap CI; above zero is worse than P4. "
+            "Hollow: the holdout gate rejected\nthe learned correction, so the policy is exactly P4.", t)
+    x = np.arange(len(levels))
+    ax.axhline(0, color=t["ink2"], lw=1)
+    for key, label, col, off in pairs:
+        g = c[(c.a == key) & (c.b == "P4_saa_milp")].set_index("budget_fraction").loc[levels]
+        model = "P6" if key.startswith("P6_") else "P6p"
+        kept = np.array([not info[f"budget_{f:g}"][model]["identity"] for f in levels])
+        ax.vlines(x + off, g.ci_low, g.ci_high, color=col, lw=2, zorder=2)
+        ax.scatter((x + off)[kept], g.mean_diff[kept], s=52, color=col, edgecolor=t["surface"], lw=1.5, zorder=3)
+        ax.scatter((x + off)[~kept], g.mean_diff[~kept], s=52, facecolor=t["surface"], edgecolor=col, lw=1.8,
+                   zorder=3)
+        fig.text(0.10 if off < 0 else 0.36, 0.765, "●  " + label, color=col, fontsize=9.5, va="center")
+    k125 = levels.index(1.25)
+    v = c[(c.a == "P6_dfl_recalibrated") & (c.b == "P4_saa_milp") & (c.budget_fraction == 1.25)].iloc[0]
+    ax.annotate("gate accepted P6 here;\nit cost 27/week more", (k125 - 0.13, v.mean_diff), xytext=(-150, 6),
+                textcoords="offset points", fontsize=8.5, color=t["ink"], va="center",
+                arrowprops={"arrowstyle": "-", "color": t["ink2"], "lw": 0.8})
+    ax.set_xticks(x, [f"{f:.0%}" for f in levels])
+    ax.set_xlabel("Budget (% of reference)")
+    ax.set_ylabel("Cost vs P4 per week")
+    return _save(fig, "fig11_p6_vs_p4", mode)
+
+
 def _spread(values: list[float], gap: float) -> list[float]:
     """Nudge label y-positions apart so direct labels never overlap."""
     order = np.argsort(values)
@@ -250,6 +488,8 @@ def main() -> None:
     a = ap.parse_args()
     run = json.loads((RESULTS / "m5_run.json").read_text(encoding="utf-8"))
     sweep = json.loads((RESULTS / "m5_budget_sweep.json").read_text(encoding="utf-8"))
+    trace = pd.read_csv(RESULTS / "m5_inventory_trace.csv", parse_dates=["date"])
+    classes = pd.read_csv(RESULTS / "m5_demand_classes.csv")
     for mode, t in THEMES.items():
         _style(t)
         print(fig_coupling(sweep, t, mode))
@@ -257,6 +497,13 @@ def main() -> None:
         print(fig_accuracy_vs_decisions(run, sweep, t, mode))
         if a.fan:
             print(fig_fan(t, mode))
+        print(fig_cost_breakdown(run, t, mode))
+        print(fig_inventory_sku(trace, t, mode))
+        print(fig_store_trace(trace, t, mode))
+        print(fig_fill_vs_cost(sweep, t, mode))
+        print(fig_demand_map(classes, t, mode))
+        print(fig_error_by_class(run, t, mode))
+        print(fig_p6(sweep, t, mode))
 
 
 if __name__ == "__main__":
