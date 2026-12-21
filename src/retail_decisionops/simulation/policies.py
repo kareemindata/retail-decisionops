@@ -11,8 +11,9 @@ baseline, documented in docs/experiment_protocol.md.
   P3  PointNewsvendorPolicy    point forecast + normal newsvendor (critical ratio)
   P4s SeparableQuantilePolicy  quantile forecast, per-SKU critical fractile, then repair
   P4  SAAPolicy(lambda=0)      quantile forecast -> joint scenarios -> MILP
+  P4L LagrangianSAAPolicy      P4's problem solved by decomposition, with a certified gap
   P5  SAAPolicy(lambda>0)      same with CVaR risk term
-  P6  decision-focused learning: milestone M5 (not in v0.1)
+  P6  decision-focused recalibration of P4's scenarios (learning/dfl.py)
   REF HindsightPolicy          knows future demand and realized lead times (reference, NOT a bound)
 """
 
@@ -22,7 +23,7 @@ import numpy as np
 from scipy.stats import norm
 
 from retail_decisionops.forecasting.store import ForecastStore
-from retail_decisionops.optimization import stochastic
+from retail_decisionops.optimization import lagrangian, stochastic
 from retail_decisionops.optimization.newsvendor import critical_ratio, saa_order_up_to
 from retail_decisionops.simulation.simulator import Context
 from retail_decisionops.uncertainty import scenarios as scen
@@ -116,19 +117,38 @@ class SAAPolicy:
         return scen.generate(ctx.ops, self.store.quantiles[ctx.day - 1], self.store.horizons,
                              self.store.taus, self.S, seed=self.seed * 100_003 + ctx.day)
 
-    def decide(self, ctx: Context) -> np.ndarray:
+    def problem(self, ctx: Context) -> stochastic.Problem:
         ops = ctx.ops
         sc = self.scenarios(ctx)
-        pr = stochastic.Problem(
+        return stochastic.Problem(
             D=sc["demand"], x=ctx.inventory_position, h=ops.holding_daily * ops.review_days,
             p=ops.shortage_penalty, c=ops.unit_cost, v=ops.volume, f=ops.fixed_cost, moq=ops.moq,
             pack=ops.case_pack, budget=ops.budget_per_period, capacity=ops.capacity,
             cvar_alpha=self.alpha, cvar_lambda=self.lam, integer=self.integer)
+
+    def decide(self, ctx: Context) -> np.ndarray:
+        ops = ctx.ops
+        pr = self.problem(ctx)
         sol = stochastic.solve(pr, time_limit=self.time_limit, mip_rel_gap=self.mip_rel_gap)
         self.last_diag = {"day": ctx.day, "status": sol.status, "runtime_s": sol.runtime_s,
                           "expected_cost": sol.expected_cost, "cvar": sol.cvar, "spend": sol.spend}
         if not np.isfinite(sol.objective):
             return np.zeros(ops.n)     # solver failure: order nothing, recorded in diagnostics
+        return sol.q
+
+
+class LagrangianSAAPolicy(SAAPolicy):
+    """P4 by decomposition: same scenarios and objective, solved per item with priced budget
+    and capacity (optimization/lagrangian.py). Records the certified optimality gap."""
+
+    def __init__(self, store: ForecastStore, n_scenarios: int = 200, seed: int = 0, integer: bool = True):
+        super().__init__(store, n_scenarios=n_scenarios, seed=seed, integer=integer)
+        self.name = "P4L_lagrangian"
+
+    def decide(self, ctx: Context) -> np.ndarray:
+        sol = lagrangian.solve_lagrangian(self.problem(ctx))
+        self.last_diag = {"day": ctx.day, "status": sol.status, "runtime_s": sol.runtime_s,
+                          "expected_cost": sol.expected_cost, "certified_gap": sol.mip_gap, "spend": sol.spend}
         return sol.q
 
 

@@ -15,6 +15,12 @@ docs/results/*
 !docs/results/m5_budget_sweep.json
 !docs/results/m5_demand_classes.csv
 !docs/results/m5_inventory_trace.csv
+!docs/results/m5_run_decensored.md
+!docs/results/m5_run_decensored.json
+!docs/results/m5_stores.md
+!docs/results/m5_stores.json
+!docs/results/stores/
+!docs/results/lagrangian/
 mlruns/
 outputs/
 

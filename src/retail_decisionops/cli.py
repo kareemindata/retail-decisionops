@@ -5,6 +5,7 @@
                 default (no download needed), or on the processed M5 panel with --m5
   rdo-sweep     budget sweep (configs/experiments/budget_sweep.yaml): joint vs separable
                 ordering as the shared budget tightens; forecasts are cached and reused
+  rdo-stores    replicate the main comparison on other M5 stores (same item rule, same configs)
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pickle
 import sys
 import time
@@ -24,6 +26,7 @@ import pandas as pd
 
 from retail_decisionops import __version__
 from retail_decisionops.config import REPO_ROOT, config_hash, deep_merge, load_config
+from retail_decisionops.data.censoring import CensoringConfig, decensor_panel
 from retail_decisionops.data.m5 import load_m5, read_processed, write_processed
 from retail_decisionops.data.synthetic import write_m5_like
 from retail_decisionops.evaluation import metrics as M
@@ -161,6 +164,7 @@ def _policies(pr: Prepared, lt: np.ndarray, which: list[str] | None, seed: int,
         "P3": lambda: pol.PointNewsvendorPolicy(pr.store),
         "P4s": lambda: pol.SeparableQuantilePolicy(pr.store, n_scenarios=S, seed=seed),
         "P4": lambda: pol.SAAPolicy(pr.store, n_scenarios=S, seed=seed, **solver),
+        "P4L": lambda: pol.LagrangianSAAPolicy(pr.store, n_scenarios=S, seed=seed, integer=solver["integer"]),
         "P5": lambda: pol.SAAPolicy(pr.store, n_scenarios=S, seed=seed,
                                     cvar_lambda=float(ocfg["cvar"]["lambda_risk_averse"]),
                                     cvar_alpha=float(ocfg["cvar"]["alpha"]), **solver),
@@ -170,7 +174,7 @@ def _policies(pr: Prepared, lt: np.ndarray, which: list[str] | None, seed: int,
                                                  n_scenarios=S, seed=seed, **solver),
         "REF": lambda: pol.HindsightPolicy(pr.panel.Y, lt),
     }
-    default = [k for k in all_policies if k not in ("P6", "P6p") or models]
+    default = [k for k in all_policies if (k not in ("P6", "P6p") or models) and k != "P4L"]
     return [all_policies[k]() for k in (which or default)]
 
 
@@ -216,7 +220,10 @@ def simulate_scenario(pr: Prepared, scen_cfg: dict, name: str, which: list[str] 
         rows.append({"scenario": name, "policy": r.policy, **r.totals,
                      "conservation_ok": r.conservation_ok, **{f"viol_{k}": v for k, v in r.violations.items()},
                      "solver_mean_s": float(np.mean([d["runtime_s"] for d in diag])) if diag else None,
-                     "solver_non_optimal": sum("ptimal" not in str(d["status"]) for d in diag),
+                     "solver_non_optimal": sum("ptimal" not in str(d["status"]) and d["status"] != "lagrangian"
+                                               for d in diag),
+                     "certified_gap_mean": float(np.mean([d["certified_gap"] for d in diag]))
+                     if diag and "certified_gap" in diag[0] else None,
                      "budget_pressure_median": float(np.median(pressure)) if pressure else None,
                      "budget_binding_share": float(np.mean(np.array(pressure) > 1.0)) if pressure else None,
                      "sim_wall_s": time.perf_counter() - t1})
@@ -238,11 +245,13 @@ def _compare(sims: dict, pairs, name: str, seed: int, **extra) -> list[dict]:
 MAIN_PAIRS = [("P4_saa_milp", "P2_base_stock_ss"), ("P4_saa_milp", "P4s_separable_quantile"),
               ("P3_point_newsvendor", "P2_base_stock_ss"), ("P5_cvar_milp_l0.5", "P4_saa_milp"),
               ("P6_dfl_recalibrated", "P4_saa_milp"), ("P6_dfl_recalibrated", "P6p_pinball_recalibrated"),
-              ("P6p_pinball_recalibrated", "P4_saa_milp")]
+              ("P6p_pinball_recalibrated", "P4_saa_milp"), ("P4L_lagrangian", "P4_saa_milp"),
+              ("P4L_lagrangian", "P4s_separable_quantile"), ("P4L_lagrangian", "P2_base_stock_ss")]
 
 
 def run_pipeline(df: pd.DataFrame, test_periods: int, scenario_names: list[str], label: str,
-                 out_dir: Path, seed: int = 0, cache_dir: Path | None = None, val_periods: int = 0) -> dict:
+                 out_dir: Path, seed: int = 0, cache_dir: Path | None = None, val_periods: int = 0,
+                 which: list[str] | None = None, extra_meta: dict | None = None) -> dict:
     pr = prepare(df, test_periods, cache_dir, val_periods)
     taus = list(pr.fcfg["quantiles"])
     test_fc = pr.forecasts[pr.forecasts["origin"] >= pr.start - 1]
@@ -251,7 +260,7 @@ def run_pipeline(df: pd.DataFrame, test_periods: int, scenario_names: list[str],
     results, comparisons, p6 = [], [], {}
     for name in scenario_names:
         scen = load_config(f"configs/scenarios/{name}.yaml")
-        rows, sims = simulate_scenario(pr, scen, name, seed=seed)
+        rows, sims = simulate_scenario(pr, scen, name, which=which, seed=seed)
         results += rows
         comparisons += _compare(sims, MAIN_PAIRS, name, seed)
         if sims["_p6_info"]:
@@ -261,6 +270,7 @@ def run_pipeline(df: pd.DataFrame, test_periods: int, scenario_names: list[str],
     cmp_ = pd.DataFrame(comparisons)
     out_dir.mkdir(parents=True, exist_ok=True)
     meta = {**_meta(pr, label, test_periods), "scenarios": scenario_names, "p6": p6,
+            "store_ids": sorted(pr.df["store_id"].unique().tolist()), **(extra_meta or {}),
             "config_hashes": {**_core_hashes(pr),
                               **{n: config_hash(load_config(f"configs/scenarios/{n}.yaml")) for n in scenario_names}}}
     (out_dir / f"{label}.json").write_text(json.dumps({"meta": meta, "forecast": ftab.to_dict("records"),
@@ -444,12 +454,25 @@ def demo_main(argv=None) -> int:
     _common_args(ap)
     ap.add_argument("--scenarios", default="base,constrained,disrupted")
     ap.add_argument("--with-p6", action="store_true", help="train and evaluate P6/P6p (adds a validation window)")
+    ap.add_argument("--policies", default=None, help="comma-separated subset, e.g. P1,P2,P3,P4s,P4,REF")
+    ap.add_argument("--decensor", action="store_true",
+                    help="replace likely stockout days with imputed demand (data/censoring.py) before everything")
+    ap.add_argument("--alpha", type=float, default=CensoringConfig.alpha, help="stockout test level for --decensor")
     a = ap.parse_args(argv)
     df, prefix, cache = _load_panel(a.m5, a.items, a.days)
     label = "m5_run" if a.m5 else prefix
+    extra = None
+    if a.decensor:
+        df, stats = decensor_panel(df, CensoringConfig(alpha=a.alpha))
+        df = df.drop(columns="stockout_flag")
+        label += "_decensored" if a.alpha == CensoringConfig.alpha else f"_decensored_a{a.alpha:g}"
+        extra = {"censoring": stats}
+        print(f"de-censored: {stats['flagged_share']:.1%} of SKU-days flagged, "
+              f"{stats['demand_added_share']:.1%} demand added")
     val = int(load_config("configs/learning/dfl.yaml")["validation_periods"]) if a.with_p6 else 0
     out = run_pipeline(df, a.test_periods, a.scenarios.split(","), label, REPO_ROOT / a.out,
-                       cache_dir=None if a.no_cache else cache, val_periods=val)
+                       cache_dir=None if a.no_cache else cache, val_periods=val,
+                       which=a.policies.split(",") if a.policies else None, extra_meta=extra)
     pd.set_option("display.width", 200)
     print(out["decisions"][["scenario", "policy", "total_cost", "fill_rate", "conservation_ok",
                             "viol_budget", "viol_capacity"]].round(3).to_string(index=False))
@@ -474,6 +497,60 @@ def sweep_main(argv=None) -> int:
     pd.set_option("display.width", 200)
     print(out["decisions"].pivot_table(index="budget_fraction", columns="policy", values="total_cost").round(1))
     print(f"\nwrote {REPO_ROOT / a.out / (label + '.md')}")
+    return 0
+
+
+ALL_STORES = ["CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"]
+
+
+def store_config(store: str) -> dict:
+    """configs/data/m5.yaml with the store swapped; same item rule and window."""
+    cfg = load_config("configs/data/m5.yaml")
+    cfg = deep_merge(cfg, {"subset": {"store_ids": [store]}})
+    if store != "CA_1":
+        cfg["processed_dir"] = f"{cfg['processed_dir']}/stores/{store}"
+    return cfg
+
+
+def _store_task(task) -> tuple[str, float]:
+    store, test_periods, scenarios, which, out_dir = task
+    cfg = store_config(store)
+    t0 = time.perf_counter()
+    run_pipeline(read_processed(cfg), test_periods, scenarios, f"m5_store_{store}", out_dir,
+                 cache_dir=REPO_ROOT / cfg["processed_dir"] / "forecast_cache", which=which)
+    return store, time.perf_counter() - t0
+
+
+def stores_main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Replicate the main M5 comparison on other stores")
+    ap.add_argument("--stores", default=",".join(s for s in ALL_STORES if s != "CA_1"))
+    ap.add_argument("--scenarios", default="base,constrained,disrupted")
+    ap.add_argument("--policies", default="P1,P2,P3,P4s,P4,REF")
+    ap.add_argument("--test-periods", type=int, default=26)
+    ap.add_argument("--out", default="docs/results/stores")
+    ap.add_argument("--jobs", type=int, default=1, help="stores run in parallel processes")
+    ap.add_argument("--threads", type=int, default=4, help="LightGBM threads per process")
+    a = ap.parse_args(argv)
+    stores = a.stores.split(",")
+    unknown = set(stores) - set(ALL_STORES)
+    if unknown:
+        ap.error(f"unknown stores: {sorted(unknown)}")
+    for store in stores:  # build missing panels first, one at a time (the raw files are large)
+        cfg = store_config(store)
+        if not (REPO_ROOT / cfg["processed_dir"] / "daily_demand.csv.gz").exists():
+            path = write_processed(load_m5(cfg), cfg)
+            print(f"prepared {store}: {path}", flush=True)
+    out_dir = REPO_ROOT / a.out
+    os.environ["OMP_NUM_THREADS"] = str(a.threads)  # inherited by the worker processes
+    tasks = [(s, a.test_periods, a.scenarios.split(","), a.policies.split(","), out_dir) for s in stores]
+    if a.jobs > 1:
+        with ProcessPoolExecutor(max_workers=min(a.jobs, len(tasks))) as ex:
+            for store, wall in ex.map(_store_task, tasks):
+                print(f"  {store}: {wall / 60:.1f} min", flush=True)
+    else:
+        for t in tasks:
+            store, wall = _store_task(t)
+            print(f"  {store}: {wall / 60:.1f} min", flush=True)
     return 0
 
 

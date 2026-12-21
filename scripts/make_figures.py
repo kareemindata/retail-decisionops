@@ -3,7 +3,9 @@
     python scripts/make_figures.py            # every figure except 4, from committed docs/results/ files
     python scripts/make_figures.py --fan      # also figure 4 (needs local M5 data + forecast cache)
 
-Figures 6, 7 and 9 read CSVs written by scripts/export_figure_data.py.
+Figures 6, 7 and 9 read CSVs written by scripts/export_figure_data.py; figure 12 reads
+m5_stores.json from scripts/summarize_stores.py; figure 13 reads docs/results/lagrangian/
+from scripts/benchmark_lagrangian.py.
 
 Outputs PNGs to docs/figures/. Colors: validated categorical slots (blue, orange,
 aqua) plus a neutral gray for de-emphasized series; every series is direct-labeled.
@@ -52,9 +54,12 @@ def _style(t: dict) -> None:
     })
 
 
-def _header(fig, title: str, subtitle: str, t: dict) -> None:
-    fig.text(0.012, 0.975, title, ha="left", va="top", fontsize=13.5, fontweight="bold", color=t["ink"])
-    fig.text(0.012, 0.915, subtitle, ha="left", va="top", fontsize=9.5, color=t["ink2"])
+def _header(fig, title: str, subtitle: str, t: dict, fixed: bool = False) -> None:
+    # fixed=True keeps constant distances from the top edge, for figures whose height varies with the data
+    h = fig.get_figheight()
+    y1, y2 = (1 - 0.11 / h, 1 - 0.37 / h) if fixed else (0.975, 0.915)
+    fig.text(0.012, y1, title, ha="left", va="top", fontsize=13.5, fontweight="bold", color=t["ink"])
+    fig.text(0.012, y2, subtitle, ha="left", va="top", fontsize=9.5, color=t["ink2"])
 
 
 def _save(fig, name: str, mode: str) -> Path:
@@ -472,6 +477,83 @@ def fig_p6(sweep: dict, t: dict, mode: str) -> Path:
     return _save(fig, "fig11_p6_vs_p4", mode)
 
 
+# --------------------------------------------------------------------------- figure 12
+
+def fig_stores(stores: pd.DataFrame, t: dict, mode: str) -> Path:
+    """P4 vs P2 and P4 vs P4s in every store and scenario (from scripts/summarize_stores.py)."""
+    d = stores[~stores.run.str.contains("de-censored")]
+    order = sorted(d.run.unique(), key=lambda r: (r != "CA_1", r))
+    scen = [("base", "Reference budget"), ("constrained", "Budget and storage at 60%"),
+            ("disrupted", "Supplier disruptions")]
+    pairs = [("P2_base_stock_ss", "vs P2 base stock", t["blue"], 0.17),
+             ("P4s_separable_quantile", "vs P4s per-SKU quantile", t["orange"], -0.17)]
+    fig, axes = plt.subplots(1, 3, figsize=(WIDTH, 5.2), sharey=True, sharex=True)
+    fig.subplots_adjust(left=0.075, right=0.985, top=0.735, bottom=0.08, wspace=0.08)
+    _header(fig, "P4's saving replicates across all ten M5 stores",
+            "Mean cost difference of P4 per period, as % of the comparison policy's cost, with 95% block-bootstrap "
+            "CI. Left of zero:\nP4 is cheaper. Same item rule (top 200 by volume), configs and 26 held-out weeks "
+            "in every store.", t)
+    y = np.arange(len(order))[::-1]
+    for ax, (key, title) in zip(axes, scen, strict=True):
+        ax.axvline(0, color=t["ink2"], lw=1)
+        for b, _label, col, off in pairs:
+            g = d[(d.scenario == key) & (d.a == "P4_saa_milp") & (d.b == b)].set_index("run").reindex(order)
+            ax.hlines(y + off, g.pct_low, g.pct_high, color=col, lw=2)
+            ax.scatter(g.pct, y + off, s=26, color=col, edgecolor=t["surface"], lw=1, zorder=3)
+        ax.set_title(title, fontsize=10, loc="left", color=t["ink"])
+        ax.grid(axis="y", visible=False)
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:.0f}%"))
+    axes[0].set_yticks(y, order)
+    x0 = 0.075
+    for _, label, col, _ in pairs:
+        fig.text(x0, 0.81, "●  P4 " + label, color=col, fontsize=9.5, va="center")
+        x0 += 0.30
+    return _save(fig, "fig12_store_replication", mode)
+
+
+# --------------------------------------------------------------------------- figure 13
+
+def fig_decomposition(bench: pd.DataFrame, t: dict, mode: str) -> Path:
+    """Decomposition vs MILP on the same decisions (from scripts/benchmark_lagrangian.py)."""
+    d = bench.copy()
+    d["group"] = d.n_items.astype(str) + " items"
+    groups = [(n, sc) for n in sorted(d.n_items.unique()) for sc in ("base", "constrained", "disrupted")
+              if ((d.n_items == n) & (d.scenario == sc)).any()]
+    names = {"base": "reference budget", "constrained": "budget + storage 60%", "disrupted": "disruptions"}
+    labels = [f"{n} items, {names[sc]}" for n, sc in groups]
+    h = max(4.0, 2.2 + 0.45 * len(groups))
+    fig, (a1, a2) = plt.subplots(1, 2, figsize=(WIDTH, h), sharey=True)
+    fig.subplots_adjust(left=0.27, right=0.975, top=1 - 1.2 / h, bottom=0.65 / h, wspace=0.08)
+    _header(fig, "Lagrangian decomposition vs the MILP on the same ordering decisions",
+            "Each dot is one review decision. Left: expected cost of the decomposition's plan relative to the "
+            "MILP's\n(below zero: cheaper). Right: solve time per decision, log scale.", t, fixed=True)
+    rng = np.random.default_rng(0)
+    y = np.arange(len(groups))[::-1]
+    for yi, (n, sc) in zip(y, groups, strict=True):
+        g = d[(d.n_items == n) & (d.scenario == sc)]
+        jit = rng.uniform(-0.16, 0.16, len(g))
+        rel = 100 * (g.lag_cost / g.milp_cost - 1)
+        a1.scatter(rel, yi + jit, s=14, color=t["blue"], alpha=0.8, lw=0)
+        a2.scatter(g.milp_s, yi + 0.12 + jit / 2, s=14, color=t["gray"], lw=0)
+        a2.scatter(g.lag_s, yi - 0.12 + jit / 2, s=14, color=t["blue"], lw=0)
+    a1.axvline(0, color=t["ink2"], lw=1)
+    a1.set_yticks(y, labels)
+    a1.grid(axis="y", visible=False)
+    a2.grid(axis="y", visible=False)
+    a1.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:+.1f}%" if v else "0"))
+    a1.set_xlabel("Cost vs MILP")
+    a2.set_xscale("log")
+    a2.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:g} s"))
+    a2.set_xlabel("Seconds per decision")
+    top = y[0] + 0.55
+    a2.text(d.milp_s[d.n_items == d.n_items.min()].median(), top, "MILP", color=t["ink2"], fontsize=9,
+            ha="center", va="bottom")
+    a2.text(d.lag_s[d.n_items == d.n_items.min()].median(), top, "decomposition", color=t["blue"], fontsize=9,
+            ha="center", va="bottom")
+    a1.set_ylim(-0.6, y[0] + 0.9)
+    return _save(fig, "fig13_decomposition_vs_milp", mode)
+
+
 def _spread(values: list[float], gap: float) -> list[float]:
     """Nudge label y-positions apart so direct labels never overlap."""
     order = np.argsort(values)
@@ -490,6 +572,10 @@ def main() -> None:
     sweep = json.loads((RESULTS / "m5_budget_sweep.json").read_text(encoding="utf-8"))
     trace = pd.read_csv(RESULTS / "m5_inventory_trace.csv", parse_dates=["date"])
     classes = pd.read_csv(RESULTS / "m5_demand_classes.csv")
+    stores_path = RESULTS / "m5_stores.json"
+    stores = pd.DataFrame(json.loads(stores_path.read_text(encoding="utf-8"))) if stores_path.exists() else None
+    bench_files = sorted((RESULTS / "lagrangian").glob("decisions_*.csv"))
+    bench = pd.concat([pd.read_csv(f) for f in bench_files], ignore_index=True) if bench_files else None
     for mode, t in THEMES.items():
         _style(t)
         print(fig_coupling(sweep, t, mode))
@@ -504,6 +590,10 @@ def main() -> None:
         print(fig_demand_map(classes, t, mode))
         print(fig_error_by_class(run, t, mode))
         print(fig_p6(sweep, t, mode))
+        if stores is not None:
+            print(fig_stores(stores, t, mode))
+        if bench is not None:
+            print(fig_decomposition(bench, t, mode))
 
 
 if __name__ == "__main__":

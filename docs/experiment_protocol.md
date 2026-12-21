@@ -19,6 +19,7 @@ For each review epoch in the test window:
 | P3 | Point forecast (LightGBM L2) + normal newsvendor at τ* | classical predict-then-optimize |
 | P4s | Quantile forecast → scenarios → per-SKU critical fractile, then repair | ablation: separable |
 | P4 | Quantile forecast → scenarios → joint MILP (λ=0) | stochastic optimization |
+| P4L | P4's problem solved by Lagrangian decomposition | same scenarios as P4; certified optimality gap per decision |
 | P5 | Same as P4 with CVaR (λ>0) | risk-averse |
 | P6p | P4 fed with scenarios recalibrated by **pinball loss** | control for P6: same model class, prediction-focused loss |
 | P6 | P4 fed with scenarios recalibrated by **decision loss** through a budget-coupled newsvendor layer | decision-focused learning |
@@ -46,6 +47,11 @@ Per-period total costs are serially dependent (inventory carries over), so compa
 4. Budget sweep (H5): budget fraction in {0.4, 0.5, 0.6, 0.7, 0.8, 1.0, 1.25, 1.5, 2.0} of reference, capacity held at 1.0 so the budget is the only constraint that changes. One set of forecasts is shared by every level, and every level uses common random numbers across policies. Reported per level: cost and fill rate for P2, P3, P4s, P4; *budget pressure* (spend of the unconstrained separable plan / budget, median over periods); paired bootstrap CI for P4 − P4s. Prediction from the KKT argument in `problem_formulation.md`: the P4 − P4s gap is near zero where pressure ≤ 1 and grows as pressure rises. Config: `configs/experiments/budget_sweep.yaml`; command: `rdo-sweep --m5`.
 5. Distribution shift: +20% level, ×1.5 volatility, seasonal phase shift, demand spike, longer lead times. Implemented via `simulate(..., demand_override=...)` so the policy sees the shifted demand only as it happens.
 6. Ablation (A–F in the plan) by switching off one component at a time.
+7. Replication across stores: the main comparison (P1–P4, P4s, REF in base, constrained, disrupted) on the other nine M5 stores. Each store uses the same item rule (top 200 by volume), configs and test window. Command: `rdo-stores --jobs 3`; summary: `scripts/summarize_stores.py` → `docs/results/m5_stores.md`.
+8. Censored demand: the same comparison on CA_1 after stockout days are replaced with imputed demand (`data/censoring.py`, rule below). Forecasts are retrained on the de-censored history, and policies are scored on de-censored demand. Command: `rdo-demo --m5 --decensor --policies P1,P2,P3,P4s,P4,REF`.
+9. Scale: decomposition vs MILP on the same decisions (`scripts/benchmark_lagrangian.py`), first on P4's own 200-item trajectory, then at larger item counts where the MILP time limit binds.
+
+**De-censoring rule.** For each run of k zero-sales days, p0 is the item's zero-day rate over the previous 56 valid days. The run is a stockout if p0^k < 10⁻³ and k ≤ 28. Stockout days are set to the item's mean over the 28 days before the run. Runs over 28 days are treated as the item being off the shelf and stay at zero. On CA_1 this flags 2.9% of item-days on 158 of 200 items and adds 3.1% to total demand. False-flag rates on simulated items that never stock out are 0.02% for a fast mover and about 1.4% for an item with 75% zero days (`tests/unit/test_censoring.py`).
 
 ## Gates before results count
 
@@ -55,5 +61,7 @@ Per-period total costs are serially dependent (inventory carries over), so compa
 | Forecast | Perturbing the future does not change features or baselines | `tests/unit/test_features.py` |
 | Simulator | Inventory conservation for every policy and scenario | `tests/integration/test_simulation.py` |
 | Optimization | MILP equals the closed-form SAA newsvendor when unconstrained; constraints hold | `tests/unit/test_optimization.py` |
+| Decomposition | Feasible plan; bound below and plan above the MILP optimum; exact when unconstrained | `tests/unit/test_lagrangian.py` |
+| Censoring | Imputed level uses only pre-run data; low false-flag rate on simulated never-stockout items | `tests/unit/test_censoring.py` |
 | Research | All policies on identical scenarios and lead-time draws | common random numbers in `lead_time_table` |
 | Deployment | Full stack from Docker Compose | milestone M7 |

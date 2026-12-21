@@ -22,6 +22,8 @@ Retail DecisionOps is a research platform for **multi-item replenishment** under
 </picture>
 
 > **Headline result.** Coordinating order decisions across products is worth *nothing extra* until the shared budget is about 1.5× overcommitted. Beyond that, the gain grows steadily, reaching **690 per week** on top of the lot-sizing gain when the budget is at 40%. This is the pattern the KKT conditions of the budget-coupled newsvendor predict ([formulation, §5](docs/problem_formulation.md)).
+>
+> **It replicates.** Joint stochastic optimization (P4) is cheaper than base stock in all 30 store–scenario combinations across the ten M5 stores (significant in 28, median −39%). Correcting for stockout-censored demand leaves the result unchanged. A Lagrangian decomposition solves the same problem 180× faster than the MILP with a certified optimality gap below 0.1%.
 
 ---
 
@@ -45,6 +47,7 @@ flowchart LR
 | P3 | Point forecast + normal newsvendor | predict-then-optimize |
 | P4s | Quantile scenarios, per-SKU critical fractile | ablation: no coupling |
 | **P4** | **Quantile scenarios, joint SAA MILP** | stochastic optimization |
+| P4L | P4's problem by Lagrangian decomposition | same plan quality, certified gap, far faster |
 | P5 | P4 + CVaR | risk-averse |
 | P6 / P6p | P4 fed with scenarios recalibrated by decision loss / pinball loss | decision-focused learning and its control |
 | REF | Hindsight order-up-to | reference point, not a bound |
@@ -103,6 +106,8 @@ Each point is a budget level. P4's curve lies below P4s everywhere: at the same 
 
 LightGBM lowers MASE by 6–12% against seasonal naive and pinball loss by about 28% against empirical quantiles. Yet the point-forecast newsvendor (P3) goes from **21% cheaper** than P2 at a slack budget to **1–4% more expensive** at budgets of 60% or less. The same forecasts used through the stochastic optimizer (P4) stay 14–50% cheaper than P2 at every budget level.
 
+CA_1 is one of the point forecast's best stores. Across all ten stores, P3 is significantly *more* expensive than base stock in 16 of 30 store–scenario combinations and cheaper in only 8 (section 5). P4 is cheaper than base stock in all 30.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig4_forecast_fan_dark.png">
   <img alt="One-week-ahead quantile forecasts for item FOODS_3_362 with 50% and 80% intervals against actual weekly sales from December 2015 to May 2016." src="docs/figures/fig4_forecast_fan_light.png">
@@ -133,11 +138,33 @@ P6 learns a feature-conditioned correction of the forecast distribution, trained
   <img alt="Weekly cost of P6 and P6p minus P4 at nine budget levels with 95% intervals. P6 is exactly P4 (hollow, zero) at eight levels where the gate rejected it and 27 per week more expensive at 125%. P6p is 6 to 15 per week more expensive at every level." src="docs/figures/fig11_p6_vs_p4_light.png">
 </picture>
 
+### 5. Does it hold up? Ten stores and censored demand
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig12_store_replication_dark.png">
+  <img alt="Mean cost difference of P4 against P2 and against P4s, as a percentage, with 95% intervals, for each of the ten M5 stores in three scenarios. Every point is below zero. Against P2 the saving ranges from 14% to 58%; two intervals in the 60% budget scenario (TX_1, TX_2) cross zero. Against P4s every interval is below zero." src="docs/figures/fig12_store_replication_light.png">
+</picture>
+
+The whole comparison was rerun on the other nine M5 stores (California, Texas, Wisconsin) with the same item rule, configs and test window. **P4 beats base stock in all 30 store–scenario combinations**, significantly in 28. The median saving is 39%, ranging from 14% to 58%. The two exceptions are both Texas stores under the 60% budget, where the interval crosses zero. **P4 beats per-SKU ordering (P4s) significantly in all 30.** Every run conserves inventory with zero constraint violations. Table: [`m5_stores.md`](docs/results/m5_stores.md).
+
+**Censored demand.** M5 records sales, not demand, so a stockout looks like zero demand. [`data/censoring.py`](src/retail_decisionops/data/censoring.py) flags zero runs that are implausible given the item's recent zero-day rate (p₀ᵏ < 10⁻³, runs of up to 28 days), and replaces them with the item's demand level just before the run. On CA_1 this flags 2.9% of item-days on 158 of 200 items and adds 3.1% to total demand. Forecasts are retrained and policies scored on the de-censored demand. P4 vs base stock moves from −49 / −32 / −49% to **−49 / −31 / −50%** in the three scenarios ([`m5_run_decensored.md`](docs/results/m5_run_decensored.md)).
+
+### 6. Solving it at scale: Lagrangian decomposition with a certified gap
+
+The items interact only through the shared budget and storage. Pricing both turns the MILP into one small problem per item, solved exactly with sorted scenarios and binary search over marginal costs. The prices are chosen to maximize the dual, which gives a **lower bound** on the optimal cost at every decision. A local search with pairwise swaps then repairs the plan to fit both limits ([formulation, §2b](docs/problem_formulation.md), [`optimization/lagrangian.py`](src/retail_decisionops/optimization/lagrangian.py)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig13_decomposition_vs_milp_dark.png">
+  <img alt="For each of 78 ordering decisions on P4's own trajectory (200 items, three scenarios), the decomposition's plan cost relative to the MILP's, all between minus 1.2% and zero, and the solve time per decision: about 0.02 to 0.4 seconds for the decomposition against about 6 to 35 seconds for the MILP." src="docs/figures/fig13_decomposition_vs_milp_light.png">
+</picture>
+
+Both methods solved the same 78 decisions along P4's own trajectory (200 items, three scenarios, identical scenarios and inventory state). The decomposition's plan was **as cheap or cheaper on every decision**, 0.5% cheaper on average. The MILP stops at a 1% optimality gap and hit its 30 s time limit on 21 of the 78. Every decomposition plan is certified within **0.09%** of a proven lower bound. Total solve time was **8.6 s against 1,547 s**. Data: [`docs/results/lagrangian/`](docs/results/lagrangian/).
+
 ## Quick start
 
 ```bash
 pip install -e ".[dev]"
-pytest              # 40 gates: leakage, conservation, MILP exactness, gradients, constraints
+pytest              # 62 gates: leakage, conservation, MILP exactness, decomposition bounds, gradients
 rdo-demo            # full pipeline on synthetic M5-format data, no download needed
 rdo-sweep           # budget sweep on the same synthetic data
 ```
@@ -152,7 +179,10 @@ Synthetic outputs are labeled **smoke test, not research results**.
 3. `rdo-demo --m5` runs all policies in the `base`, `constrained` and `disrupted` scenarios.
 4. `rdo-sweep --m5 --jobs 9` runs the budget sweep (`configs/experiments/budget_sweep.yaml`). Forecasts are cached and shared by every budget level, and levels run in parallel.
 5. `python scripts/export_figure_data.py` re-simulates the base scenario with daily traces and writes the inventory-trace and demand-class CSVs in `docs/results/` (it checks the totals against `m5_run.json`).
-6. `python scripts/make_figures.py --fan` redraws the figures in this README. Without `--fan` it needs only the committed JSON and CSV files.
+6. `rdo-stores --jobs 5` reruns the main comparison on the other nine stores; `python scripts/summarize_stores.py` writes `m5_stores.md`.
+7. `rdo-demo --m5 --decensor --policies P1,P2,P3,P4s,P4,REF` reruns CA_1 on de-censored demand.
+8. `python scripts/benchmark_lagrangian.py --scenarios base,constrained,disrupted` solves P4's decisions with both the MILP and the decomposition.
+9. `python scripts/make_figures.py --fan` redraws the figures in this README. Without `--fan` it needs only the committed JSON and CSV files.
 
 Raw data is never committed. Code is MIT-licensed; datasets keep their own terms.
 
@@ -169,10 +199,12 @@ Raw data is never committed. Code is MIT-licensed; datasets keep their own terms
 | Leak-free direct multi-horizon features | `features/build.py` |
 | Seasonal naive, moving average, Croston, SBA, empirical quantiles; LightGBM point + quantile | `forecasting/` |
 | Closed-form newsvendor; SAA MILP with budget, capacity, MOQ, case pack, fixed cost, CVaR | `optimization/` |
+| Lagrangian decomposition of the MILP with a certified optimality gap (P4L) | `optimization/lagrangian.py` |
+| Stockout detection and demand de-censoring | `data/censoring.py` |
 | Daily lost-sales simulator with conservation checks and common random numbers | `simulation/` |
 | Forecast and decision metrics, demand classes, paired block bootstrap | `evaluation/` |
 | Decision-focused recalibration (P6) with pinball control and holdout gate | `learning/dfl.py` |
-| Budget sweep with forecast caching and parallel levels | `cli.py` |
+| Budget sweep with forecast caching and parallel levels; ten-store replication | `cli.py` |
 
 </details>
 
@@ -185,14 +217,14 @@ Raw data is never committed. Code is MIT-licensed; datasets keep their own terms
 
 Hypotheses, falsification criteria and positioning: [research questions](docs/research_questions.md) · [problem formulation](docs/problem_formulation.md) · [experiment protocol](docs/experiment_protocol.md) · [assumptions and limits](docs/assumptions_and_limits.md) · [literature](docs/literature_review.md).
 
-**Not yet done:** de-censoring of stockout zeros (M5 records sales, not demand), other stores and departments, distribution-shift tests, and decision-focused learning through the MILP.
+**Not yet done:** partial-day stockouts (the de-censoring rule sees only zero runs), distribution-shift tests, decision-focused learning through the MILP, and learning to warm-start the decomposition across review periods.
 
 ## Repository layout
 
 ```
 configs/      data, forecasting, optimizer, scenario, learning and experiment YAMLs
 docs/         research spec, formulation, protocol, assumptions, literature, results/, figures/
-scripts/      export_figure_data.py, make_figures.py
+scripts/      export_figure_data.py, make_figures.py, summarize_stores.py, benchmark_lagrangian.py
 src/retail_decisionops/
   data/ features/ forecasting/ uncertainty/ optimization/ simulation/ evaluation/ learning/ cli.py
 tests/        unit + integration gates
