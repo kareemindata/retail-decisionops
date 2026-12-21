@@ -23,7 +23,7 @@ Retail DecisionOps is a research platform for **multi-item replenishment** under
 
 > **Headline result.** Coordinating order decisions across products is worth *nothing extra* until the shared budget is about 1.5× overcommitted. Beyond that, the gain grows steadily, reaching **690 per week** on top of the lot-sizing gain when the budget is at 40%. This is the pattern the KKT conditions of the budget-coupled newsvendor predict ([formulation, §5](docs/problem_formulation.md)).
 >
-> **It replicates.** Joint stochastic optimization (P4) is cheaper than base stock in all 30 store–scenario combinations across the ten M5 stores (significant in 28, median −39%). Correcting for stockout-censored demand leaves the result unchanged. A Lagrangian decomposition solves the same problem 180× faster than the MILP with a certified optimality gap below 0.1%.
+> **It replicates.** Joint stochastic optimization (P4) is cheaper than base stock in all 30 store–scenario combinations across the ten M5 stores (significant in 28, median −39%). Correcting for stockout-censored demand leaves the result unchanged. A Lagrangian decomposition finds plans at least as good as the MILP's, certified within 0.2% of optimal, 180× faster at 200 items and 480× faster at 1,000.
 
 ---
 
@@ -155,10 +155,12 @@ The items interact only through the shared budget and storage. Pricing both turn
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/fig13_decomposition_vs_milp_dark.png">
-  <img alt="For each of 78 ordering decisions on P4's own trajectory (200 items, three scenarios), the decomposition's plan cost relative to the MILP's, all between minus 1.2% and zero, and the solve time per decision: about 0.02 to 0.4 seconds for the decomposition against about 6 to 35 seconds for the MILP." src="docs/figures/fig13_decomposition_vs_milp_light.png">
+  <img alt="For 78 ordering decisions at 200 items and 26 at 999 items, the decomposition's plan cost relative to the MILP's: every one between minus 2.6% and zero. Solve time per decision: 0.02 to 0.4 seconds for the decomposition, against 6 to 35 seconds for the MILP at 200 items and 47 to 133 seconds at 999 items." src="docs/figures/fig13_decomposition_vs_milp_light.png">
 </picture>
 
-Both methods solved the same 78 decisions along P4's own trajectory (200 items, three scenarios, identical scenarios and inventory state). The decomposition's plan was **as cheap or cheaper on every decision**, 0.5% cheaper on average. The MILP stops at a 1% optimality gap and hit its 30 s time limit on 21 of the 78. Every decomposition plan is certified within **0.09%** of a proven lower bound. Total solve time was **8.6 s against 1,547 s**. Data: [`docs/results/lagrangian/`](docs/results/lagrangian/).
+Both methods solved the same 78 decisions along P4's own trajectory (200 items, three scenarios, identical scenarios and inventory state). The decomposition's plan was **as cheap or cheaper on every decision**, 0.5% cheaper on average. The MILP stops at a 1% optimality gap and hit its 30 s time limit on 21 of the 78. Every decomposition plan is certified within **0.09%** of a proven lower bound. Total solve time was **8.6 s against 1,547 s**.
+
+**At five times the size** (the store's top 1,000 items, 999 after the history filter; reference and 60% budget; 13 review periods each, along the decomposition's own trajectory, MILP time limit 120 s), the MILP hit its time limit on 14 of 26 decisions. The decomposition's plan was cheaper on all 26, by 0.2% to 2.6%, and certified within **0.17%** of the bound. Solve time was **5.6 s against 2,674 s**, about 480× faster. The speed-up grows with size because the MILP's variables scale with items × scenarios, while the decomposition solves items independently. Data: [`docs/results/lagrangian/`](docs/results/lagrangian/).
 
 ## Quick start
 
@@ -181,7 +183,7 @@ Synthetic outputs are labeled **smoke test, not research results**.
 5. `python scripts/export_figure_data.py` re-simulates the base scenario with daily traces and writes the inventory-trace and demand-class CSVs in `docs/results/` (it checks the totals against `m5_run.json`).
 6. `rdo-stores --jobs 5` reruns the main comparison on the other nine stores; `python scripts/summarize_stores.py` writes `m5_stores.md`.
 7. `rdo-demo --m5 --decensor --policies P1,P2,P3,P4s,P4,REF` reruns CA_1 on de-censored demand.
-8. `python scripts/benchmark_lagrangian.py --scenarios base,constrained,disrupted` solves P4's decisions with both the MILP and the decomposition.
+8. `python scripts/benchmark_lagrangian.py --scenarios base,constrained,disrupted` solves P4's decisions with both the MILP and the decomposition; add `--items 1000 --scenarios base,constrained --epochs 13 --follow lag --milp-time-limit 120` for the scale test.
 9. `python scripts/make_figures.py --fan` redraws the figures in this README. Without `--fan` it needs only the committed JSON and CSV files.
 
 Raw data is never committed. Code is MIT-licensed; datasets keep their own terms.
